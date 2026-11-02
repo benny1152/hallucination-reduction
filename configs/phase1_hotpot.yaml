@@ -1,0 +1,32 @@
+model_name: "meta-llama/Llama-3.2-1B-Instruct"
+model_short: "llama3.2_1b"
+device: "mps"
+mask_ratio_x: 0.6
+max_train_samples: 1000
+max_val_samples: 40
+unanswerable_ratio: 0.25
+seed: 42
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+
+training:
+  mode: "ma"
+  data_regime: "skip_reject"
+  lr: 1.0e-4
+  grad_accum_steps: 4
+  max_steps: 200
+  eval_interval: 40
+  atman_batch_size: 64
+  lambda_util: 1.0
+  lambda_Me: 1.0
+  lambda_Mo: 1.0
+  output_dir: "outputs/checkpoints"
+

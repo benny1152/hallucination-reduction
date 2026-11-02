@@ -1,0 +1,17 @@
+[project]
+name = "hallucination-reduction"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "transformers",
+    "datasets",
+    "peft",
+    "accelerate",
+    "pyyaml",
+    "matplotlib",
+    "seaborn",
+    "scikit-learn",
+    "nltk",
+    "tqdm",
+]

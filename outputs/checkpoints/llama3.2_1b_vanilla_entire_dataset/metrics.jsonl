@@ -1,0 +1,6 @@
+{"step": 0, "train_loss": null, "accuracy_unmasked": 0.375, "groundedness_me": 0.8, "groundedness_mo": 0.4666666666666667, "cond_completeness": 0.8, "cond_soundness": 0.7333333333333333, "cond_eif": 0.22071558158573523}
+{"step": 20, "train_loss": 0.0012476580232032575, "accuracy_unmasked": 0.7, "groundedness_me": 0.9333333333333333, "groundedness_mo": 0.36666666666666664, "cond_completeness": 0.9666666666666667, "cond_soundness": 0.0, "cond_eif": 0.0}
+{"step": 40, "train_loss": 0.002255925312056206, "accuracy_unmasked": 0.725, "groundedness_me": 0.8333333333333334, "groundedness_mo": 0.43333333333333335, "cond_completeness": 0.9666666666666667, "cond_soundness": 0.0, "cond_eif": 0.0}
+{"step": 60, "train_loss": 0.0973432448990934, "accuracy_unmasked": 0.725, "groundedness_me": 0.8666666666666667, "groundedness_mo": 0.4, "cond_completeness": 1.0, "cond_soundness": 0.0, "cond_eif": 0.0}
+{"step": 80, "train_loss": 0.0008702744671609253, "accuracy_unmasked": 0.725, "groundedness_me": 0.8333333333333334, "groundedness_mo": 0.43333333333333335, "cond_completeness": 0.9666666666666667, "cond_soundness": 0.0, "cond_eif": 0.0}
+{"step": 100, "train_loss": 0.0015931634188746102, "accuracy_unmasked": 0.725, "groundedness_me": 0.9, "groundedness_mo": 0.43333333333333335, "cond_completeness": 1.0, "cond_soundness": 0.0, "cond_eif": 0.0}
