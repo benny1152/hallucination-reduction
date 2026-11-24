@@ -29,4 +29,3 @@ training:
   lambda_Me: 1.0
   lambda_Mo: 1.0
   output_dir: "outputs/checkpoints"
-

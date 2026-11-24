@@ -197,7 +197,6 @@ def _forward_middle_layer_attention_matrix(
         use_cache=False,
         logits_to_keep=1,
     )
-    elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     if layers is not None:
         for attn_mod, orig_c in saved_configs:
@@ -214,6 +213,9 @@ def _forward_middle_layer_attention_matrix(
             count += 1
     if count > 0:
         avg_attn = avg_attn / count
+    if "mps" in str(device) and torch.backends.mps.is_available():
+        torch.mps.synchronize()
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     del outputs
     return avg_attn, elapsed_ms

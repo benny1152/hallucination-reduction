@@ -14,4 +14,9 @@ dependencies = [
     "scikit-learn",
     "nltk",
     "tqdm",
+    "pytest",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+

@@ -218,3 +218,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# macOS & Project artifacts
+.DS_Store
+outputs/checkpoints/
+outputs/cache/
+*.pt
+*.safetensors
+

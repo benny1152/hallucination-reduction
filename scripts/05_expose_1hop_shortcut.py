@@ -171,15 +171,6 @@ def print_summary_table(results: dict):
             f"{100 * r['dist_del_acc']:>11.1f}%"
         )
     print(sep)
-    if "ma_skip_reject" in results and "bridge_top1_recall" in results["ma_skip_reject"]:
-        r_ma = results["ma_skip_reject"]
-        print(
-            f"Unsupervised Bridge Detector (on ma_skip_reject top AtMan sentence): "
-            f"Top-1 Recall = {100 * r_ma['bridge_top1_recall']:.1f}% | "
-            f"Top-2 Recall = {100 * r_ma['bridge_top2_recall']:.1f}% | "
-            f"Top-1 AtMan == answer_fact = {100 * r_ma['top_atman_is_answer_fact_rate']:.1f}%"
-        )
-        print(sep)
 
 
 def main():
@@ -204,7 +195,7 @@ def main():
     parser.add_argument(
         "--output_json",
         type=str,
-        default="outputs/phase3a_shortcut.json",
+        default="results/shortcut_and_multihop.json",
     )
     args = parser.parse_args()
 
@@ -248,29 +239,33 @@ def main():
         ),
     ]
 
-    results = {}
+    shortcut_eval = {}
     for key, adapter_path, do_bridge in model_specs:
         if adapter_path is not None and not (adapter_path / "adapter_config.json").exists():
             continue
         model = load_eval_model(args.model_id, adapter_path)
-        results[key] = evaluate_shortcut_conditions(
+        shortcut_eval[key] = evaluate_shortcut_conditions(
             model=model,
             eval_items=filtered_items,
             compute_bridge_recall=do_bridge,
-            desc=f"phase3a|{key}",
+            desc=f"shortcut|{key}",
         )
         del model
         gc.collect()
         clear_device_cache("mps")
 
     out_path = Path(args.output_json)
+    existing = {}
+    if out_path.exists():
+        with open(out_path, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+    existing["shortcut_eval"] = shortcut_eval
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
+        json.dump(existing, f, indent=2)
 
-    print_summary_table(results)
+    print_summary_table(shortcut_eval)
 
 
 if __name__ == "__main__":
     main()
-

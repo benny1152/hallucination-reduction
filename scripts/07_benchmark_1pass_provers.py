@@ -2,7 +2,6 @@ import argparse
 import gc
 import json
 from pathlib import Path
-import random
 import time
 from peft import PeftModel
 from sklearn.metrics import roc_auc_score
@@ -214,40 +213,6 @@ def benchmark_model_provers(
     }
 
 
-def print_prover_benchmark_table(results: dict):
-    header = (
-        f"{'Model / Prover':<34} | {'Lat(ms)':>8} | {'AUROC':>6} | "
-        f"{'AnsTop2':>7} | {'BrdgTop2':>8} | {'BrdgInMe':>8} | "
-        f"{'Dist>Supp':>9} | {'2HopGrnd':>8}"
-    )
-    sep = "-" * len(header)
-    print("\n" + sep)
-    print(header)
-    print(sep)
-    for model_key, m_res in results.items():
-        for prover_key in (
-            "atman_mpass",
-            "attn_1pass",
-            "c_attn_1pass",
-            "sap_mass_mean_1pass",
-        ):
-            if prover_key not in m_res:
-                continue
-            p = m_res[prover_key]
-            tag = f"{model_key}:{prover_key}"
-            print(
-                f"{tag:<34} | "
-                f"{p['prover_latency_ms_per_example']:>8.1f} | "
-                f"{p['support_auroc']:>6.3f} | "
-                f"{100 * p['answer_fact_top2_recall']:>6.1f}% | "
-                f"{100 * p['bridge_fact_top2_recall']:>7.1f}% | "
-                f"{100 * p['bridge_fact_c_me_recall']:>7.1f}% | "
-                f"{100 * p['dist_beats_supp']:>8.1f}% | "
-                f"{100 * p['merlin_2hop_groundedness']:>7.1f}%"
-            )
-        print(sep)
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -267,12 +232,11 @@ def main():
     parser.add_argument(
         "--output_json",
         type=str,
-        default="outputs/phase4_prover_benchmark.json",
+        default="results/prover_benchmark_and_1pass.json",
     )
     args = parser.parse_args()
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_id)
-
     raw_train = build_mc_dataset(
         split="train",
         max_samples=1000,
@@ -301,9 +265,9 @@ def main():
                 break
     val_items = [(s, tokenize_mc_sample(s, tokenizer)) for s in val_samples]
 
-    results = {}
+    prover_bench = {}
     base_model = load_eval_model(args.model_id, None)
-    results["base"] = benchmark_model_provers(
+    prover_bench["base"] = benchmark_model_provers(
         model=base_model,
         calib_items=calib_items,
         val_items=val_items,
@@ -317,7 +281,7 @@ def main():
     ma_ckpt = Path(args.ma_checkpoint)
     if (ma_ckpt / "adapter_config.json").exists():
         ma_model = load_eval_model(args.model_id, ma_ckpt)
-        results["ma_skip_reject"] = benchmark_model_provers(
+        prover_bench["ma_skip_reject"] = benchmark_model_provers(
             model=ma_model,
             calib_items=calib_items,
             val_items=val_items,
@@ -329,13 +293,15 @@ def main():
         clear_device_cache("mps")
 
     out_path = Path(args.output_json)
+    existing = {}
+    if out_path.exists():
+        with open(out_path, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+    existing["prover_benchmark"] = prover_bench
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
-
-    print_prover_benchmark_table(results)
+        json.dump(existing, f, indent=2)
 
 
 if __name__ == "__main__":
     main()
-

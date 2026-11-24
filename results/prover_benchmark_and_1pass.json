@@ -47,14 +47,14 @@
         "merlin_2hop_groundedness": 0.7666666666666667
       },
       "attn_1pass": {
-        "prover_latency_ms_per_example": 8.799425026324267,
-        "support_auroc": 0.860921769724234,
-        "answer_fact_top2_recall": 0.43333333333333335,
-        "bridge_fact_top2_recall": 0.32666666666666666,
+        "prover_latency_ms_per_example": 726.4150074877156,
+        "support_auroc": 0.8630575852505403,
+        "answer_fact_top2_recall": 0.49333333333333335,
+        "bridge_fact_top2_recall": 0.4,
         "answer_fact_c_me_recall": 0.9266666666666666,
-        "bridge_fact_c_me_recall": 0.9533333333333334,
-        "dist_beats_supp": 0.2541337756677619,
-        "merlin_2hop_groundedness": 0.88
+        "bridge_fact_c_me_recall": 0.9333333333333333,
+        "dist_beats_supp": 0.25485695327207614,
+        "merlin_2hop_groundedness": 0.8666666666666667
       },
       "sap_mass_mean_1pass": {
         "prover_latency_ms_per_example": 493.166863626102,
@@ -67,7 +67,7 @@
         "merlin_2hop_groundedness": 0.6533333333333333
       },
       "c_attn_1pass": {
-        "prover_latency_ms_per_example": 8.799425026324267,
+        "prover_latency_ms_per_example": 726.4150074877156,
         "support_auroc": 0.6425694843792797,
         "answer_fact_top2_recall": 0.2733333333333333,
         "bridge_fact_top2_recall": 0.19333333333333333,

@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import random
 import time
-import matplotlib.pyplot as plt
 import numpy as np
 from peft import PeftModel
 from tqdm import tqdm
@@ -93,7 +92,7 @@ def backward_attn_sample_loss(
     model,
     sample: dict,
     encoded: dict,
-    prover_type: str = "c_attn_1pass",
+    prover_type: str = "attn_1pass",
     variant: str = "ma_attn_1pass",
     mask_ratio_x: float = 0.6,
     grad_accum_steps: int = 4,
@@ -319,7 +318,7 @@ def train_attn_variant(
 def evaluate_attn_checkpoint(
     model,
     eval_items: list[tuple[dict, dict, int]],
-    prover_type: str = "c_attn_1pass",
+    prover_type: str = "attn_1pass",
     mask_ratio_x: float = 0.6,
     desc: str = "eval_attn",
 ) -> dict:
@@ -426,247 +425,16 @@ def evaluate_attn_checkpoint(
     }
 
 
-def print_master_tables(summary: dict):
-    p_ref = summary.get("prover_benchmark", {}).get("ma_skip_reject", {})
-    if p_ref:
-        p_hdr = (
-            f"{'Prover (on ma_skip_reject)':<28} | {'Lat(ms)':>8} | {'AUROC':>6} | "
-            f"{'AnsTop2':>7} | {'BrdgTop2':>8} | {'BrdgInMe':>8} | "
-            f"{'Dist>Supp':>9} | {'2HopGrnd':>8}"
-        )
-        p_sep = "-" * len(p_hdr)
-        print("\n" + p_sep)
-        print(p_hdr)
-        print(p_sep)
-        for pk in (
-            "atman_mpass",
-            "sap_mass_mean_1pass",
-            "attn_1pass",
-            "c_attn_1pass",
-        ):
-            if pk not in p_ref:
-                continue
-            p = p_ref[pk]
-            print(
-                f"{pk:<28} | "
-                f"{p['prover_latency_ms_per_example']:>8.1f} | "
-                f"{p['support_auroc']:>6.3f} | "
-                f"{100 * p['answer_fact_top2_recall']:>6.1f}% | "
-                f"{100 * p['bridge_fact_top2_recall']:>7.1f}% | "
-                f"{100 * p['bridge_fact_c_me_recall']:>7.1f}% | "
-                f"{100 * p['dist_beats_supp']:>8.1f}% | "
-                f"{100 * p['merlin_2hop_groundedness']:>7.1f}%"
-            )
-        print(p_sep)
-
-    models = summary.get("models", {})
-    m_hdr = (
-        f"{'Model Variant':<24} | {'Sec/Step':>8} | {'Unmask':>6} | {'DistDel':>7} | "
-        f"{'AnsDelS':>7} | {'BrdgDelS':>8} | {'Comp':>6} | {'Sound':>6} | {'EIF':>5}"
-    )
-    m_sep = "-" * len(m_hdr)
-    print("\n" + m_sep)
-    print(m_hdr)
-    print(m_sep)
-    for k in (
-        "base",
-        "ma_skip_reject",
-        "ma_multihop_unsup",
-        "ma_multihop_oracle",
-        "ma_sap_1pass",
-        "ma_sap_multihop",
-        "ma_attn_1pass",
-        "ma_attn_multihop",
-    ):
-        if k not in models:
-            continue
-        r = models[k]
-        sec_s = r.get("sec_per_step", 0.0)
-        print(
-            f"{k:<24} | "
-            f"{sec_s:>7.2f}s | "
-            f"{100 * r['unmasked_acc']:>5.1f}% | "
-            f"{100 * r['dist_del_acc']:>6.1f}% | "
-            f"{100 * r['ans_del_soundness']:>6.1f}% | "
-            f"{100 * r['bridge_del_soundness']:>7.1f}% | "
-            f"{100 * r['cond_completeness']:>5.1f}% | "
-            f"{100 * r['cond_soundness']:>5.1f}% | "
-            f"{r['cond_eif']:>5.3f}"
-        )
-    print(m_sep)
-
-
-def plot_master_comparison(summary: dict, out_path: Path):
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(17.5, 5.2))
-
-    p_ref = summary.get("prover_benchmark", {}).get("ma_skip_reject", {})
-    models = summary.get("models", {})
-
-    prover_specs = [
-        ("atman_mpass", "AtMan\n(M+1 Pass)", "#1f77b4"),
-        ("sap_mass_mean_1pass", "SAP Mass-Mean\n(1-Pass)", "#7f7f7f"),
-        ("attn_1pass", "Mid-Layer Attn\n(1-Pass)", "#ff7f0e"),
-        ("c_attn_1pass", "Prior-Corr. Attn\n(c_attn_1pass)", "#2ca02c"),
-    ]
-    p_present = [(k, lbl, c) for k, lbl, c in prover_specs if k in p_ref]
-
-    if p_present:
-        p1_metrics = [
-            ("support_auroc", "Support\nAUROC"),
-            ("bridge_fact_c_me_recall", "Bridge in\n$c_{Me}$ Rec."),
-            ("merlin_2hop_groundedness", "2-Hop $c_{Me}$\nGroundedness"),
-        ]
-        x1 = np.arange(len(p1_metrics))
-        w1 = 0.19
-        for idx_p, (pk, plbl, pcol) in enumerate(p_present):
-            vals = [p_ref[pk][mk] for mk, _ in p1_metrics]
-            offset = (idx_p - (len(p_present) - 1) / 2.0) * w1
-            bars1 = ax1.bar(
-                x1 + offset,
-                vals,
-                width=w1,
-                label=plbl.replace("\n", " "),
-                color=pcol,
-                edgecolor="black",
-                linewidth=0.6,
-            )
-            for bar in bars1:
-                h = bar.get_height()
-                ax1.annotate(
-                    f"{100 * h:.0f}%",
-                    xy=(bar.get_x() + bar.get_width() / 2, h),
-                    xytext=(0, 2),
-                    textcoords="offset points",
-                    ha="center",
-                    va="bottom",
-                    fontsize=7,
-                )
-        ax1.set_xticks(x1)
-        ax1.set_xticklabels([lbl for _, lbl in p1_metrics], fontsize=9.5)
-        ax1.set_ylim(0.0, 1.14)
-        ax1.set_ylabel("Score / Recall", fontsize=10.5)
-        ax1.legend(frameon=True, fontsize=7.8)
-    ax1.set_title(
-        "Panel 1: Prover Retrieval & 2-Hop Groundedness",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax1.grid(True, axis="y", alpha=0.3)
-
-    m_specs = [
-        ("ma_skip_reject", "Phase 1 M/A\n(AtMan)", "#1f77b4"),
-        ("ma_multihop_unsup", "Phase 3B M/A\n(Multihop Unsup)", "#ff7f0e"),
-        ("ma_sap_1pass", "Phase 4A M/A\n(1-Pass SAP)", "#7f7f7f"),
-        ("ma_attn_1pass", "Phase 4B M/A\n(1-Pass Attn)", "#2ca02c"),
-        ("ma_attn_multihop", "Phase 4B M/A\n(Gated 2-Hop Attn)", "#d62728"),
-    ]
-    m_present = [(k, lbl, c) for k, lbl, c in m_specs if k in models]
-
-    p2_metrics = [
-        ("unmasked_acc", "Unmasked\nAcc."),
-        ("dist_del_acc", "Dist-Del\nAcc."),
-        ("ans_del_soundness", "Ans-Del\nSound."),
-        ("bridge_del_soundness", "Bridge-Del\nSound."),
-    ]
-    x2 = np.arange(len(p2_metrics))
-    w2 = 0.16
-    for idx_m, (mk, mlbl, mcol) in enumerate(m_present):
-        vals = [models[mk][metric_k] for metric_k, _ in p2_metrics]
-        offset = (idx_m - (len(m_present) - 1) / 2.0) * w2
-        bars2 = ax2.bar(
-            x2 + offset,
-            vals,
-            width=w2,
-            label=mlbl.replace("\n", " "),
-            color=mcol,
-            edgecolor="black",
-            linewidth=0.6,
-        )
-        for bar in bars2:
-            h = bar.get_height()
-            ax2.annotate(
-                f"{100 * h:.0f}%",
-                xy=(bar.get_x() + bar.get_width() / 2, h),
-                xytext=(0, 2),
-                textcoords="offset points",
-                ha="center",
-                va="bottom",
-                fontsize=6.5,
-            )
-    ax2.set_xticks(x2)
-    ax2.set_xticklabels([lbl for _, lbl in p2_metrics], fontsize=9.5)
-    ax2.set_ylim(0.0, 1.14)
-    ax2.set_ylabel("Accuracy / Soundness", fontsize=10.5)
-    ax2.set_title(
-        "Panel 2: Multi-Hop Ablation Accuracy & Soundness",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax2.grid(True, axis="y", alpha=0.3)
-    ax2.legend(frameon=True, fontsize=7.5)
-
-    p3_metrics = [
-        ("cond_completeness", "Cond.\nCompleteness"),
-        ("cond_soundness", "Cond.\nSoundness"),
-        ("cond_eif", "Conditional\nEIF"),
-    ]
-    x3 = np.arange(len(p3_metrics))
-    for idx_m, (mk, mlbl, mcol) in enumerate(m_present):
-        vals = [models[mk][metric_k] for metric_k, _ in p3_metrics]
-        offset = (idx_m - (len(m_present) - 1) / 2.0) * w2
-        bars3 = ax3.bar(
-            x3 + offset,
-            vals,
-            width=w2,
-            label=mlbl.replace("\n", " "),
-            color=mcol,
-            edgecolor="black",
-            linewidth=0.6,
-        )
-        for bar in bars3:
-            h = bar.get_height()
-            ax3.annotate(
-                f"{100 * h:.0f}%",
-                xy=(bar.get_x() + bar.get_width() / 2, h),
-                xytext=(0, 2),
-                textcoords="offset points",
-                ha="center",
-                va="bottom",
-                fontsize=6.8,
-            )
-    ax3.set_xticks(x3)
-    ax3.set_xticklabels([lbl for _, lbl in p3_metrics], fontsize=9.5)
-    ax3.set_ylim(0.0, 1.14)
-    ax3.set_ylabel("Score", fontsize=10.5)
-    ax3.set_title(
-        "Panel 3: Merlin-Arthur Completeness, Soundness & EIF",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax3.grid(True, axis="y", alpha=0.3)
-    ax3.legend(frameon=True, fontsize=7.5)
-
-    fig.suptitle(
-        "Phase 4B Master Comparison: Prior-Corrected 1-Pass Attention & Gated Multi-Hop M/A",
-        fontsize=13,
-        fontweight="bold",
-    )
-    fig.tight_layout()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=220)
-    plt.close(fig)
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default="configs/phase1_hotpot.yaml")
+    parser.add_argument("--config", type=str, default="configs/hotpot_ma.yaml")
     parser.add_argument(
         "--model_id",
         type=str,
         default="meta-llama/Llama-3.2-1B-Instruct",
     )
     parser.add_argument(
-        "--phase1_ma_ckpt",
+        "--init_ma_ckpt",
         type=str,
         default="outputs/checkpoints/llama3.2_1b_ma_skip_reject",
     )
@@ -680,11 +448,6 @@ def main():
         type=str,
         default="outputs/checkpoints/llama3_1b_ma_attn_multihop",
     )
-    parser.add_argument(
-        "--phase4a_json",
-        type=str,
-        default="outputs/phase4_sap_1pass.json",
-    )
     parser.add_argument("--max_steps", type=int, default=100)
     parser.add_argument("--lr", type=float, default=2e-5)
     parser.add_argument("--val_samples", type=int, default=150)
@@ -692,28 +455,13 @@ def main():
     parser.add_argument(
         "--output_json",
         type=str,
-        default="outputs/phase4b_attn_results.json",
-    )
-    parser.add_argument(
-        "--output_fig",
-        type=str,
-        default="outputs/figures/phase4b_master_comparison.png",
+        default="results/prover_benchmark_and_1pass.json",
     )
     parser.add_argument("--skip_completed", action="store_true")
     parser.add_argument("--eval_only", action="store_true")
-    parser.add_argument("--plot_only", action="store_true")
     args = parser.parse_args()
 
     out_json_path = Path(args.output_json)
-    out_fig_path = Path(args.output_fig)
-
-    if args.plot_only and out_json_path.exists():
-        with open(out_json_path, "r", encoding="utf-8") as f:
-            summary = json.load(f)
-        print_master_tables(summary)
-        plot_master_comparison(summary, out_fig_path)
-        return
-
     with open(args.config, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
@@ -742,20 +490,18 @@ def main():
                 break
 
     val_2tuple = [(s, enc) for s, enc, _ in eval_items]
-    p1_ckpt = Path(args.phase1_ma_ckpt)
+    init_ckpt = Path(args.init_ma_ckpt)
 
-    prover_bench = {}
-    models_summary = {}
-    p4a_path = Path(args.phase4a_json)
-    if p4a_path.exists():
-        with open(p4a_path, "r", encoding="utf-8") as f:
-            p4a = json.load(f)
-        prover_bench = dict(p4a.get("prover_benchmark", {}))
-        models_summary = dict(p4a.get("models", {}))
+    existing = {}
+    if out_json_path.exists():
+        with open(out_json_path, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+    prover_bench = dict(existing.get("prover_benchmark", {}))
+    models_summary = dict(existing.get("models", {}))
 
     ref_model = load_eval_model(
         args.model_id,
-        p1_ckpt if (p1_ckpt / "adapter_config.json").exists() else None,
+        init_ckpt if (init_ckpt / "adapter_config.json").exists() else None,
     )
     attn_bench = benchmark_attn_variants(
         model=ref_model,
@@ -781,10 +527,6 @@ def main():
         attn_bench["c_attn_1pass"]["support_auroc"],
     )
     winning_prover = "c_attn_1pass" if key_c >= key_a else "attn_1pass"
-    print(
-        f"Selected winning 1-pass attention prover: {winning_prover} "
-        f"(2HopGrnd={max(key_a[0], key_c[0]):.3f}, AUROC={max(key_a[1], key_c[1]):.3f})"
-    )
 
     attn_1pass_ckpt = Path(args.attn_1pass_ckpt)
     attn_multihop_ckpt = Path(args.attn_multihop_ckpt)
@@ -813,7 +555,7 @@ def main():
                 prover_type=winning_prover,
                 variant=variant,
                 save_dir=ckpt_dir,
-                init_adapter=p1_ckpt,
+                init_adapter=init_ckpt,
                 max_steps=args.max_steps,
                 lr=args.lr,
                 grad_accum_steps=int(cfg["training"].get("grad_accum_steps", 4)),
@@ -856,10 +598,6 @@ def main():
     with open(out_json_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
 
-    print_master_tables(summary)
-    plot_master_comparison(summary, out_fig_path)
-
 
 if __name__ == "__main__":
     main()
-

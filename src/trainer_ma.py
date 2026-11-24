@@ -406,7 +406,7 @@ def backward_multihop_sample_loss(
 
 
 def run_training(
-    config_path: str = "configs/phase1_hotpot.yaml",
+    config_path: str = "configs/hotpot_ma.yaml",
     mode_override: str | None = None,
     data_regime_override: str | None = None,
     max_steps_override: int | None = None,
@@ -575,7 +575,7 @@ def run_training(
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default="configs/phase1_hotpot.yaml")
+    parser.add_argument("--config", type=str, default="configs/hotpot_ma.yaml")
     parser.add_argument("--mode", type=str, default=None, choices=["vanilla", "ma"])
     parser.add_argument(
         "--data_regime",

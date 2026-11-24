@@ -3,8 +3,6 @@ import gc
 import json
 from pathlib import Path
 import random
-import matplotlib.pyplot as plt
-import numpy as np
 from peft import PeftModel
 from tqdm import tqdm
 import torch
@@ -25,13 +23,6 @@ from src.trainer_ma import (
 )
 
 ROLE_CATEGORIES = ["answer_fact", "bridge_fact", "distractor"]
-
-MODEL_ORDER = [
-    ("base", "Base"),
-    ("ma_skip_reject", "Phase 1 M/A"),
-    ("ma_multihop_unsup", "Multi-Hop M/A (Unsup)"),
-    ("ma_multihop_oracle", "Multi-Hop M/A (Oracle)"),
-]
 
 
 def load_eval_model(
@@ -278,156 +269,16 @@ def evaluate_multihop_model(
     }
 
 
-def print_phase3b_table(results: dict):
-    header = (
-        f"{'Model':<22} | {'Unmask':>6} | {'DistDel':>7} | {'AnsDelS':>7} | "
-        f"{'BrdgDelS':>8} | {'Comp':>6} | {'Sound':>6} | {'EIF':>5} | "
-        f"{'AtMan(Ans/Brdg/Dist)':>22}"
-    )
-    sep = "-" * len(header)
-    print("\n" + sep)
-    print(header)
-    print(sep)
-    for key, _ in MODEL_ORDER:
-        if key not in results:
-            continue
-        r = results[key]
-        m = r["mean_atman_scores"]
-        atman_str = (
-            f"{m['answer_fact']:+.3f}/{m['bridge_fact']:+.3f}/{m['distractor']:+.3f}"
-        )
-        print(
-            f"{key:<22} | "
-            f"{100 * r['unmasked_acc']:>5.1f}% | "
-            f"{100 * r['dist_del_acc']:>6.1f}% | "
-            f"{100 * r['ans_del_soundness']:>6.1f}% | "
-            f"{100 * r['bridge_del_soundness']:>7.1f}% | "
-            f"{100 * r['cond_completeness']:>5.1f}% | "
-            f"{100 * r['cond_soundness']:>5.1f}% | "
-            f"{r['cond_eif']:>5.3f} | "
-            f"{atman_str:>22}"
-        )
-    print(sep)
-
-
-def plot_phase3_multihop(results: dict, out_path: Path):
-    present = [(k, lbl) for k, lbl in MODEL_ORDER if k in results]
-    colors = ["#7f7f7f", "#1f77b4", "#ff7f0e", "#2ca02c"]
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.2))
-
-    p1_metrics = [
-        ("unmasked_acc", "Unmasked\nAcc."),
-        ("dist_del_acc", "Distractor-Del.\nAcc."),
-        ("ans_del_soundness", "Answer-Del.\nSoundness"),
-        ("bridge_del_soundness", "Bridge-Del.\nSoundness"),
-    ]
-    x1 = np.arange(len(p1_metrics))
-    width = 0.18
-
-    for m_idx, (m_key, m_label) in enumerate(present):
-        vals = [results[m_key][mk] for mk, _ in p1_metrics]
-        offset = (m_idx - (len(present) - 1) / 2.0) * width
-        bars = ax1.bar(
-            x1 + offset,
-            vals,
-            width=width,
-            label=m_label,
-            color=colors[m_idx % len(colors)],
-            edgecolor="black",
-            linewidth=0.6,
-        )
-        for bar in bars:
-            h = bar.get_height()
-            ax1.annotate(
-                f"{100 * h:.0f}%",
-                xy=(bar.get_x() + bar.get_width() / 2, h),
-                xytext=(0, 3),
-                textcoords="offset points",
-                ha="center",
-                va="bottom",
-                fontsize=7.5,
-            )
-
-    ax1.set_xticks(x1)
-    ax1.set_xticklabels([lbl for _, lbl in p1_metrics], fontsize=10)
-    ax1.set_ylabel("Rate / Score", fontsize=11)
-    ax1.set_ylim(0.0, 1.12)
-    ax1.set_title(
-        "Panel 1: Multi-Hop Ablation Accuracy & Soundness",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax1.grid(True, axis="y", alpha=0.3)
-    ax1.legend(frameon=True, fontsize=8.5)
-
-    p2_cats = [
-        ("answer_fact", "Answer Fact"),
-        ("bridge_fact", "Bridge Fact"),
-        ("distractor", "Distractor"),
-    ]
-    x2 = np.arange(len(p2_cats))
-
-    for m_idx, (m_key, m_label) in enumerate(present):
-        m_scores = results[m_key]["mean_atman_scores"]
-        vals = [m_scores[ck] for ck, _ in p2_cats]
-        offset = (m_idx - (len(present) - 1) / 2.0) * width
-        bars = ax2.bar(
-            x2 + offset,
-            vals,
-            width=width,
-            label=m_label,
-            color=colors[m_idx % len(colors)],
-            edgecolor="black",
-            linewidth=0.6,
-        )
-        for bar in bars:
-            h = bar.get_height()
-            va = "bottom" if h >= 0 else "top"
-            y_off = 3 if h >= 0 else -10
-            ax2.annotate(
-                f"{h:+.3f}",
-                xy=(bar.get_x() + bar.get_width() / 2, h),
-                xytext=(0, y_off),
-                textcoords="offset points",
-                ha="center",
-                va=va,
-                fontsize=7.5,
-            )
-
-    ax2.axhline(0.0, color="black", linestyle="--", linewidth=0.8, alpha=0.6)
-    ax2.set_xticks(x2)
-    ax2.set_xticklabels([lbl for _, lbl in p2_cats], fontsize=10.5)
-    ax2.set_ylabel("Mean AtMan Score $\\Delta P(a_{true})$", fontsize=11)
-    ax2.set_title(
-        "Panel 2: Mean AtMan Attribution by Sentence Role",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax2.grid(True, axis="y", alpha=0.3)
-    ax2.legend(frameon=True, fontsize=8.5)
-
-    fig.suptitle(
-        "Phase 3B: Multi-Hop Merlin-Arthur Grounding & Bridge Attribution",
-        fontsize=13,
-        fontweight="bold",
-    )
-    fig.tight_layout()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=220)
-    plt.close(fig)
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default="configs/phase1_hotpot.yaml")
+    parser.add_argument("--config", type=str, default="configs/hotpot_ma.yaml")
     parser.add_argument(
         "--model_id",
         type=str,
         default="meta-llama/Llama-3.2-1B-Instruct",
     )
     parser.add_argument(
-        "--phase1_ma_ckpt",
+        "--init_ma_ckpt",
         type=str,
         default="outputs/checkpoints/llama3.2_1b_ma_skip_reject",
     )
@@ -448,33 +299,18 @@ def main():
     parser.add_argument(
         "--output_json",
         type=str,
-        default="outputs/phase3b_multihop_results.json",
-    )
-    parser.add_argument(
-        "--output_fig",
-        type=str,
-        default="outputs/figures/phase3_multihop_grounding.png",
+        default="results/shortcut_and_multihop.json",
     )
     parser.add_argument("--skip_completed", action="store_true")
     parser.add_argument("--eval_only", action="store_true")
-    parser.add_argument("--plot_only", action="store_true")
     args = parser.parse_args()
 
     out_json_path = Path(args.output_json)
-    out_fig_path = Path(args.output_fig)
-
-    if args.plot_only and out_json_path.exists():
-        with open(out_json_path, "r", encoding="utf-8") as f:
-            results = json.load(f)
-        print_phase3b_table(results)
-        plot_phase3_multihop(results, out_fig_path)
-        return
-
     with open(args.config, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_id)
-    p1_ckpt = Path(args.phase1_ma_ckpt)
+    init_ckpt = Path(args.init_ma_ckpt)
     unsup_ckpt = Path(args.unsup_ckpt)
     oracle_ckpt = Path(args.oracle_ckpt)
 
@@ -500,7 +336,7 @@ def main():
                 train_items=train_items,
                 bridge_mode=b_mode,
                 save_dir=ckpt_dir,
-                init_adapter=p1_ckpt,
+                init_adapter=init_ckpt,
                 max_steps=args.max_steps,
                 lr=args.lr,
                 grad_accum_steps=int(cfg["training"].get("grad_accum_steps", 4)),
@@ -535,35 +371,37 @@ def main():
 
     eval_specs = [
         ("base", None),
-        ("ma_skip_reject", p1_ckpt),
+        ("ma_skip_reject", init_ckpt),
         ("ma_multihop_unsup", unsup_ckpt),
         ("ma_multihop_oracle", oracle_ckpt),
     ]
 
-    results = {}
+    multihop_models = {}
     for key, adapter_dir in eval_specs:
         if adapter_dir is not None and not (adapter_dir / "adapter_config.json").exists():
             continue
         model = load_eval_model(args.model_id, adapter_dir)
-        results[key] = evaluate_multihop_model(
+        multihop_models[key] = evaluate_multihop_model(
             model=model,
             eval_items=eval_items,
             mask_ratio_x=float(cfg.get("mask_ratio_x", 0.6)),
             atman_batch_size=int(cfg["training"].get("atman_batch_size", 64)),
-            desc=f"phase3b|{key}",
+            desc=f"multihop|{key}",
         )
         del model
         gc.collect()
         clear_device_cache("mps")
 
+    existing = {}
+    if out_json_path.exists():
+        with open(out_json_path, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+    existing["multihop_models"] = multihop_models
+
     out_json_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_json_path, "w", encoding="utf-8") as f:
-        json.dump(results, f, indent=2)
-
-    print_phase3b_table(results)
-    plot_phase3_multihop(results, out_fig_path)
+        json.dump(existing, f, indent=2)
 
 
 if __name__ == "__main__":
     main()
-

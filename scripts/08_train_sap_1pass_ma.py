@@ -1,12 +1,9 @@
 import argparse
 import gc
-import importlib
 import json
 from pathlib import Path
 import random
 import time
-import matplotlib.pyplot as plt
-import numpy as np
 from peft import PeftModel
 from tqdm import tqdm
 import torch
@@ -17,7 +14,6 @@ from src.atman import (
     _expand_prefix_cache,
     build_merlin_morgana_masks,
     build_suffix_atman_mask,
-    compute_atman_sentence_scores,
     load_causal_lm,
     predict_with_masks,
 )
@@ -359,221 +355,16 @@ def evaluate_sap_checkpoint(
     }
 
 
-def print_phase4_table(summary: dict):
-    models = summary.get("models", {})
-    header = (
-        f"{'Model Variant':<24} | {'Sec/Step':>8} | {'Unmask':>6} | "
-        f"{'AnsDelS':>7} | {'BrdgDelS':>8} | {'Comp':>6} | {'Sound':>6} | {'EIF':>5}"
-    )
-    sep = "-" * len(header)
-    print("\n" + sep)
-    print(header)
-    print(sep)
-    for k in (
-        "ma_skip_reject",
-        "ma_multihop_unsup",
-        "ma_sap_1pass",
-        "ma_sap_multihop",
-    ):
-        if k not in models:
-            continue
-        r = models[k]
-        sec_s = r.get("sec_per_step", 0.0)
-        print(
-            f"{k:<24} | "
-            f"{sec_s:>7.2f}s | "
-            f"{100 * r['unmasked_acc']:>5.1f}% | "
-            f"{100 * r['ans_del_soundness']:>6.1f}% | "
-            f"{100 * r['bridge_del_soundness']:>7.1f}% | "
-            f"{100 * r['cond_completeness']:>5.1f}% | "
-            f"{100 * r['cond_soundness']:>5.1f}% | "
-            f"{r['cond_eif']:>5.3f}"
-        )
-    print(sep)
-
-
-def plot_phase4_summary(summary: dict, out_path: Path):
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16.5, 4.8))
-
-    prover_bench = summary.get("prover_benchmark", {})
-    p_ref = prover_bench.get("ma_skip_reject", prover_bench.get("base", {}))
-    models = summary.get("models", {})
-
-    prover_keys = [
-        ("atman_mpass", "AtMan\n(M+1 Pass)"),
-        ("attn_1pass", "Mid-Layer Attn\n(1-Pass)"),
-        ("sap_mass_mean_1pass", "SAP Mass-Mean\n(1-Pass)"),
-    ]
-    p_present = [(k, lbl) for k, lbl in prover_keys if k in p_ref]
-    p_colors = ["#1f77b4", "#ff7f0e", "#2ca02c"]
-
-    if p_present:
-        lats = [p_ref[k]["prover_latency_ms_per_example"] for k, _ in p_present]
-        x1 = np.arange(len(p_present))
-        bars1 = ax1.bar(
-            x1,
-            lats,
-            width=0.5,
-            color=p_colors[: len(p_present)],
-            edgecolor="black",
-            linewidth=0.7,
-        )
-        for bar in bars1:
-            h = bar.get_height()
-            ax1.annotate(
-                f"{h:.0f} ms",
-                xy=(bar.get_x() + bar.get_width() / 2, h),
-                xytext=(0, 3),
-                textcoords="offset points",
-                ha="center",
-                va="bottom",
-                fontsize=8.5,
-                fontweight="bold",
-            )
-        ax1.set_xticks(x1)
-        ax1.set_xticklabels([lbl for _, lbl in p_present], fontsize=9.5)
-        ax1.set_ylabel("Prover Latency (ms / example)", fontsize=10.5)
-        ax1.set_ylim(0, max(lats) * 1.18 if lats else 1.0)
-
-        atman_step_s = models.get("ma_skip_reject", {}).get("sec_per_step", 15.0)
-        sap_step_s = models.get("ma_sap_1pass", {}).get("sec_per_step", 0.0)
-        if sap_step_s > 0:
-            speedup = atman_step_s / sap_step_s
-            ax1.text(
-                0.96,
-                0.93,
-                f"Train Step Speedup:\nAtMan: {atman_step_s:.1f}s/step\nSAP 1-Pass: {sap_step_s:.1f}s/step ({speedup:.1f}x)",
-                transform=ax1.transAxes,
-                ha="right",
-                va="top",
-                fontsize=8.5,
-                bbox={"boxstyle": "round,pad=0.35", "facecolor": "white", "alpha": 0.9},
-            )
-    ax1.set_title(
-        "Panel 1: Prover Latency & Step Speedup",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax1.grid(True, axis="y", alpha=0.3)
-
-    if p_present:
-        p2_metrics = [
-            ("support_auroc", "Support\nAUROC"),
-            ("bridge_fact_top2_recall", "Bridge\nTop-2 Rec."),
-            ("bridge_fact_c_me_recall", "Bridge in\n$c_{Me}$ Rec."),
-            ("merlin_2hop_groundedness", "2-Hop $c_{Me}$\nGroundedness"),
-        ]
-        x2 = np.arange(len(p2_metrics))
-        w2 = 0.24
-        for idx_p, (pk, plbl) in enumerate(p_present):
-            vals = [p_ref[pk][mk] for mk, _ in p2_metrics]
-            offset = (idx_p - (len(p_present) - 1) / 2.0) * w2
-            bars2 = ax2.bar(
-                x2 + offset,
-                vals,
-                width=w2,
-                label=plbl.replace("\n", " "),
-                color=p_colors[idx_p % len(p_colors)],
-                edgecolor="black",
-                linewidth=0.6,
-            )
-            for bar in bars2:
-                h = bar.get_height()
-                ax2.annotate(
-                    f"{100 * h:.0f}%",
-                    xy=(bar.get_x() + bar.get_width() / 2, h),
-                    xytext=(0, 2),
-                    textcoords="offset points",
-                    ha="center",
-                    va="bottom",
-                    fontsize=7,
-                )
-        ax2.set_xticks(x2)
-        ax2.set_xticklabels([lbl for _, lbl in p2_metrics], fontsize=9.5)
-        ax2.set_ylim(0.0, 1.14)
-        ax2.set_ylabel("Score / Recall", fontsize=10.5)
-        ax2.legend(frameon=True, fontsize=8)
-    ax2.set_title(
-        "Panel 2: Supporting & Bridge Fact Recall",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax2.grid(True, axis="y", alpha=0.3)
-
-    m_specs = [
-        ("ma_skip_reject", "Phase 1 M/A\n(AtMan)", "#1f77b4"),
-        ("ma_multihop_unsup", "Multi-Hop M/A\n(Unsup)", "#ff7f0e"),
-        ("ma_sap_1pass", "1-Pass SAP\nM/A", "#2ca02c"),
-        ("ma_sap_multihop", "1-Pass SAP\nMulti-Hop M/A", "#d62728"),
-    ]
-    m_present = [(k, lbl, c) for k, lbl, c in m_specs if k in models]
-    p3_metrics = [
-        ("unmasked_acc", "Unmasked\nAcc."),
-        ("ans_del_soundness", "Ans-Del\nSound."),
-        ("bridge_del_soundness", "Bridge-Del\nSound."),
-        ("cond_soundness", "Morgana\nSound."),
-        ("cond_eif", "Cond.\nEIF"),
-    ]
-    x3 = np.arange(len(p3_metrics))
-    w3 = 0.19
-
-    for idx_m, (mk, mlbl, mcol) in enumerate(m_present):
-        vals = [models[mk][metric_k] for metric_k, _ in p3_metrics]
-        offset = (idx_m - (len(m_present) - 1) / 2.0) * w3
-        bars3 = ax3.bar(
-            x3 + offset,
-            vals,
-            width=w3,
-            label=mlbl.replace("\n", " "),
-            color=mcol,
-            edgecolor="black",
-            linewidth=0.6,
-        )
-        for bar in bars3:
-            h = bar.get_height()
-            ax3.annotate(
-                f"{100 * h:.0f}%",
-                xy=(bar.get_x() + bar.get_width() / 2, h),
-                xytext=(0, 2),
-                textcoords="offset points",
-                ha="center",
-                va="bottom",
-                fontsize=6.8,
-            )
-
-    ax3.set_xticks(x3)
-    ax3.set_xticklabels([lbl for _, lbl in p3_metrics], fontsize=9.5)
-    ax3.set_ylim(0.0, 1.14)
-    ax3.set_ylabel("Score / Rate", fontsize=10.5)
-    ax3.set_title(
-        "Panel 3: Final M/A Accuracy, Soundness & EIF",
-        fontsize=11,
-        fontweight="bold",
-    )
-    ax3.grid(True, axis="y", alpha=0.3)
-    ax3.legend(frameon=True, fontsize=7.8)
-
-    fig.suptitle(
-        "Phase 4: 1-Pass Activation-Pattern (SAP) Prover vs. (M+1)-Pass Perturbation AtMan",
-        fontsize=13,
-        fontweight="bold",
-    )
-    fig.tight_layout()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=220)
-    plt.close(fig)
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default="configs/phase1_hotpot.yaml")
+    parser.add_argument("--config", type=str, default="configs/hotpot_ma.yaml")
     parser.add_argument(
         "--model_id",
         type=str,
         default="meta-llama/Llama-3.2-1B-Instruct",
     )
     parser.add_argument(
-        "--phase1_ma_ckpt",
+        "--init_ma_ckpt",
         type=str,
         default="outputs/checkpoints/llama3.2_1b_ma_skip_reject",
     )
@@ -587,16 +378,6 @@ def main():
         type=str,
         default="outputs/checkpoints/llama3_1b_ma_sap_multihop",
     )
-    parser.add_argument(
-        "--prover_bench_json",
-        type=str,
-        default="outputs/phase4_prover_benchmark.json",
-    )
-    parser.add_argument(
-        "--phase3b_json",
-        type=str,
-        default="outputs/phase3b_multihop_results.json",
-    )
     parser.add_argument("--calib_samples", type=int, default=200)
     parser.add_argument("--max_steps", type=int, default=100)
     parser.add_argument("--lr", type=float, default=2e-5)
@@ -605,28 +386,13 @@ def main():
     parser.add_argument(
         "--output_json",
         type=str,
-        default="outputs/phase4_sap_1pass.json",
-    )
-    parser.add_argument(
-        "--output_fig",
-        type=str,
-        default="outputs/figures/phase4_sap_vs_atman.png",
+        default="results/prover_benchmark_and_1pass.json",
     )
     parser.add_argument("--skip_completed", action="store_true")
     parser.add_argument("--eval_only", action="store_true")
-    parser.add_argument("--plot_only", action="store_true")
     args = parser.parse_args()
 
     out_json_path = Path(args.output_json)
-    out_fig_path = Path(args.output_fig)
-
-    if args.plot_only and out_json_path.exists():
-        with open(out_json_path, "r", encoding="utf-8") as f:
-            summary = json.load(f)
-        print_phase4_table(summary)
-        plot_phase4_summary(summary, out_fig_path)
-        return
-
     with open(args.config, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
@@ -641,23 +407,20 @@ def main():
     train_items = [(s, tokenize_mc_sample(s, tokenizer)) for s in train_ans]
     calib_items = train_items[: args.calib_samples]
 
-    p1_ckpt = Path(args.phase1_ma_ckpt)
+    init_ckpt = Path(args.init_ma_ckpt)
     sap_1pass_ckpt = Path(args.sap_1pass_ckpt)
     sap_multihop_ckpt = Path(args.sap_multihop_ckpt)
 
     ref_model = load_eval_model(
         args.model_id,
-        p1_ckpt if (p1_ckpt / "adapter_config.json").exists() else None,
+        init_ckpt if (init_ckpt / "adapter_config.json").exists() else None,
     )
-    t_fit0 = time.perf_counter()
     w_sap = fit_sap_mass_mean(ref_model, calib_items)
-    sap_fit_seconds = time.perf_counter() - t_fit0
     del ref_model
     gc.collect()
     clear_device_cache("mps")
 
-    step_times: dict[str, float] = {"ma_skip_reject": 15.6, "ma_multihop_unsup": 15.8}
-
+    step_times: dict[str, float] = {}
     if not args.eval_only:
         for variant, ckpt_dir in [
             ("ma_sap_1pass", sap_1pass_ckpt),
@@ -672,7 +435,7 @@ def main():
                 w_sap=w_sap,
                 variant=variant,
                 save_dir=ckpt_dir,
-                init_adapter=p1_ckpt,
+                init_adapter=init_ckpt,
                 max_steps=args.max_steps,
                 lr=args.lr,
                 grad_accum_steps=int(cfg["training"].get("grad_accum_steps", 4)),
@@ -705,15 +468,11 @@ def main():
             if len(eval_items) == args.val_samples:
                 break
 
-    models_summary: dict[str, dict] = {}
-    p3b_path = Path(args.phase3b_json)
-    if p3b_path.exists():
-        with open(p3b_path, "r", encoding="utf-8") as f:
-            p3b_data = json.load(f)
-        for k in ("base", "ma_skip_reject", "ma_multihop_unsup", "ma_multihop_oracle"):
-            if k in p3b_data:
-                models_summary[k] = dict(p3b_data[k])
-                models_summary[k]["sec_per_step"] = step_times.get(k, 15.6)
+    existing = {}
+    if out_json_path.exists():
+        with open(out_json_path, "r", encoding="utf-8") as f:
+            existing = json.load(f)
+    models_summary = dict(existing.get("models", {}))
 
     for variant, ckpt_dir in [
         ("ma_sap_1pass", sap_1pass_ckpt),
@@ -739,41 +498,10 @@ def main():
         gc.collect()
         clear_device_cache("mps")
 
-    prover_bench = {}
-    pb_path = Path(args.prover_bench_json)
-    if pb_path.exists():
-        with open(pb_path, "r", encoding="utf-8") as f:
-            prover_bench = json.load(f)
-    else:
-        bench_mod = importlib.import_module("scripts.07_benchmark_1pass_provers")
-        val_2tuple = [(s, enc) for s, enc, _ in eval_items]
-        bench_model = load_eval_model(
-            args.model_id,
-            p1_ckpt if (p1_ckpt / "adapter_config.json").exists() else None,
-        )
-        prover_bench["ma_skip_reject"] = bench_mod.benchmark_model_provers(
-            model=bench_model,
-            calib_items=calib_items,
-            val_items=val_2tuple,
-            mask_ratio_x=float(cfg.get("mask_ratio_x", 0.6)),
-            model_tag="ma_skip_reject",
-        )
-        del bench_model
-        gc.collect()
-        clear_device_cache("mps")
-
-    summary = {
-        "sap_calibration_fit_seconds": sap_fit_seconds,
-        "prover_benchmark": prover_bench,
-        "models": models_summary,
-    }
-
+    existing["models"] = models_summary
     out_json_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_json_path, "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
-
-    print_phase4_table(summary)
-    plot_phase4_summary(summary, out_fig_path)
+        json.dump(existing, f, indent=2)
 
 
 if __name__ == "__main__":

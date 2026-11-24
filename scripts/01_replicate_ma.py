@@ -10,6 +10,7 @@ CONFIGURATIONS = [
     ("ma", "entire_dataset"),
 ]
 
+
 def derive_model_short(model_id: str) -> str:
     tail = model_id.split("/")[-1].lower()
     tail = tail.replace("-instruct", "").replace("-it", "")
@@ -22,7 +23,7 @@ def main():
     parser.add_argument(
         "--config",
         type=str,
-        default="configs/phase1_hotpot.yaml",
+        default="configs/hotpot_ma.yaml",
     )
     parser.add_argument(
         "--model_id",
@@ -78,4 +79,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
