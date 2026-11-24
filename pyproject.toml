@@ -15,6 +15,9 @@ dependencies = [
     "nltk",
     "tqdm",
     "pytest",
+    "nbconvert",
+    "ipykernel",
+    "nbformat",
 ]
 
 [tool.pytest.ini_options]
