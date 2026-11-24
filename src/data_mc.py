@@ -83,10 +83,18 @@ def _mine_distractors(
     return picked
 
 
+def classify_sentence_role(is_supp: bool, contains_gold: bool) -> str:
+    if is_supp and contains_gold:
+        return "answer_fact"
+    if is_supp and not contains_gold:
+        return "bridge_fact"
+    return "distractor"
+
+
 def _extract_sentences(
     row: dict,
     is_answerable: bool,
-) -> tuple[list[str], list[bool]]:
+) -> tuple[list[str], list[bool], list[str]]:
     gold = row["answer"].strip()
     gold_low = gold.lower()
     supp_pairs = set(
@@ -108,6 +116,7 @@ def _extract_sentences(
 
     sentences: list[str] = []
     has_gold_answer: list[bool] = []
+    sentence_roles: list[str] = []
     for text, is_supp, contains_gold in raw_records:
         is_answer_bearing = contains_gold or (is_supp and not any_supp_has_gold)
         if not is_answerable and (
@@ -118,8 +127,9 @@ def _extract_sentences(
             continue
         sentences.append(text)
         has_gold_answer.append(bool(is_answer_bearing and is_answerable))
+        sentence_roles.append(classify_sentence_role(is_supp, contains_gold))
 
-    return sentences, has_gold_answer
+    return sentences, has_gold_answer, sentence_roles
 
 
 def build_mc_dataset(
@@ -133,7 +143,9 @@ def build_mc_dataset(
     cache_path = Path(cache_dir) / f"hotpot_mc_{split}_{max_samples}_s{seed}.json"
     if cache_path.exists() and not force_rebuild:
         with open(cache_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            cached = json.load(f)
+        if cached and "sentence_roles" in cached[0]:
+            return cached
 
     hf_split = f"{split}[:{max_samples}]" if max_samples is not None else split
     ds = load_dataset("hotpotqa/hotpot_qa", "distractor", split=hf_split)
@@ -162,7 +174,9 @@ def build_mc_dataset(
         options = {CHOICE_LETTERS[i]: four_options[i] for i in range(4)}
         options[REJECT_LETTER] = REJECT_TEXT
 
-        sentences, has_gold_answer = _extract_sentences(row, is_answerable)
+        sentences, has_gold_answer, sentence_roles = _extract_sentences(
+            row, is_answerable
+        )
         target_letter = gold_letter if is_answerable else REJECT_LETTER
 
         samples.append(
@@ -171,6 +185,7 @@ def build_mc_dataset(
                 "question": row["question"].strip(),
                 "sentences": sentences,
                 "has_gold_answer": has_gold_answer,
+                "sentence_roles": sentence_roles,
                 "options": options,
                 "gold_letter": gold_letter,
                 "gold_answer_text": gold_text,
@@ -252,6 +267,10 @@ if __name__ == "__main__":
     assert len(samples) == 20
     n_unans = sum(1 for s in samples if not s["is_answerable"])
     assert n_unans == 5
+    assert "sentence_roles" in samples[0]
+    assert set(samples[1]["sentence_roles"]).issubset(
+        {"answer_fact", "bridge_fact", "distractor"}
+    )
 
     tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-3.2-1B-Instruct")
     encoded = tokenize_mc_sample(samples[0], tokenizer)

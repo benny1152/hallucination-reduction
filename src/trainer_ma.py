@@ -15,6 +15,7 @@ from src.atman import (
     build_merlin_morgana_masks,
     build_suffix_atman_mask,
     compute_atman_sentence_scores,
+    find_bridge_sentence,
     load_causal_lm,
     predict_with_masks,
 )
@@ -276,6 +277,131 @@ def backward_sample_loss(
     (total_loss / grad_accum_steps).backward()
     loss_item = float(total_loss.detach().item())
     del prefix_out, cache_3, attn_mask_3, outputs, option_logits, total_loss
+    return loss_item
+
+
+def backward_multihop_sample_loss(
+    model,
+    sample: dict,
+    encoded: dict,
+    bridge_mode: str = "unsup",
+    mask_ratio_x: float = 0.6,
+    atman_batch_size: int = 64,
+    grad_accum_steps: int = 4,
+) -> float:
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+    input_ids = encoded["input_ids"]
+    seq_len = len(input_ids)
+    spans = encoded["sentence_token_spans"]
+    batch_ids = torch.tensor(input_ids, dtype=torch.long, device=device).unsqueeze(0)
+    option_ids_tensor = torch.tensor(
+        encoded["answer_token_ids"], dtype=torch.long, device=device
+    )
+
+    gold_idx = ALL_LETTERS.index(sample["gold_letter"])
+    reject_idx = ALL_LETTERS.index(REJECT_LETTER)
+
+    model.eval()
+    atman_res = compute_atman_sentence_scores(
+        model=model,
+        input_ids=input_ids,
+        sentence_token_spans=spans,
+        answer_token_ids=encoded["answer_token_ids"],
+        gold_option_idx=gold_idx,
+        batch_size=atman_batch_size,
+    )
+    prefix_len = atman_res["prefix_len"]
+    scores = atman_res["sentence_scores"]
+    mm = build_merlin_morgana_masks(
+        sentence_scores=scores,
+        sentence_token_spans=spans,
+        mask_ratio_x=mask_ratio_x,
+        seq_len=seq_len,
+        has_gold_answer=sample["has_gold_answer"],
+        dtype=dtype,
+        device=device,
+    )
+    del atman_res
+
+    top_ans_idx = int(max(range(len(scores)), key=lambda i: scores[i])) if scores else 0
+    if bridge_mode == "unsup":
+        if len(sample["sentences"]) > 1:
+            best_bridge_idx, _ = find_bridge_sentence(
+                sample["question"], sample["sentences"], top_ans_idx
+            )
+            bridge_indices = [best_bridge_idx]
+        else:
+            bridge_indices = []
+    elif bridge_mode == "oracle":
+        bridge_indices = [
+            i for i, r in enumerate(sample["sentence_roles"]) if r == "bridge_fact"
+        ]
+    else:
+        raise ValueError(f"Unknown bridge_mode: {bridge_mode}")
+
+    must_keep = {top_ans_idx} | set(bridge_indices)
+    merlin_supp = [i for i in mm["merlin_suppressed_indices"] if i not in must_keep]
+    merlin_spans = [spans[i] for i in merlin_supp]
+    morgana_spans = mm["morgana_spans"]
+    mo_bridge_spans = [spans[i] for i in bridge_indices]
+
+    model.train()
+    prefix_ids = batch_ids[:, :prefix_len]
+    prefix_out = model(
+        input_ids=prefix_ids,
+        use_cache=True,
+        logits_to_keep=1,
+    )
+
+    gold_tensor = torch.tensor([gold_idx], dtype=torch.long, device=device)
+    reject_tensor = torch.tensor([reject_idx], dtype=torch.long, device=device)
+
+    if mo_bridge_spans:
+        view_spans = [[], merlin_spans, morgana_spans, mo_bridge_spans]
+        n_views = 4
+    else:
+        view_spans = [[], merlin_spans, morgana_spans]
+        n_views = 3
+
+    suffix_ids = batch_ids[:, prefix_len:].expand(n_views, seq_len - prefix_len)
+    cache_n = _expand_prefix_cache(prefix_out.past_key_values, n_views)
+    attn_mask_n = build_suffix_atman_mask(
+        prefix_len=prefix_len,
+        suffix_len=seq_len - prefix_len,
+        suppressed_spans_per_batch=view_spans,
+        dtype=dtype,
+        device=device,
+    )
+    outputs = model(
+        input_ids=suffix_ids,
+        attention_mask=attn_mask_n,
+        past_key_values=cache_n,
+        use_cache=True,
+        logits_to_keep=1,
+    )
+    option_logits = (
+        outputs.logits[:, -1, :].index_select(-1, option_ids_tensor).float()
+    )
+
+    loss_util = F.cross_entropy(option_logits[0:1], gold_tensor)
+    loss_me = F.cross_entropy(option_logits[1:2], gold_tensor)
+    loss_mo = F.cross_entropy(option_logits[2:3], reject_tensor)
+
+    if mo_bridge_spans:
+        loss_mo_bridge = F.cross_entropy(option_logits[3:4], reject_tensor)
+        total_loss = (
+            0.25 * loss_util
+            + 0.35 * loss_me
+            + 0.20 * loss_mo
+            + 0.20 * loss_mo_bridge
+        )
+    else:
+        total_loss = (loss_util + loss_me + loss_mo) / 3.0
+
+    (total_loss / grad_accum_steps).backward()
+    loss_item = float(total_loss.detach().item())
+    del prefix_out, cache_n, attn_mask_n, outputs, option_logits, total_loss
     return loss_item
 
 

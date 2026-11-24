@@ -1,7 +1,59 @@
+import re
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache
 from src.data_mc import ALL_LETTERS, build_mc_dataset, tokenize_mc_sample
 from src.metrics_eif import compute_eif_metrics
+
+BRIDGE_STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "was", "were", "are",
+    "his", "her", "its", "they", "their", "them", "who", "what", "where",
+    "when", "which", "how", "why", "had", "has", "have", "been", "being",
+    "into", "onto", "upon", "about", "after", "before", "between", "under",
+    "over", "through", "during", "without", "within", "along", "following",
+    "across", "behind", "beyond", "plus", "except", "but", "nor", "yet",
+    "so", "both", "each", "few", "more", "most", "other", "some", "such",
+    "no", "not", "only", "own", "same", "than", "too", "very", "can", "will",
+    "just", "should", "now", "also", "did", "does", "done", "many", "much",
+}
+WORD_RE = re.compile(r"[a-z0-9]{3,}")
+
+
+def _tokenize_content_words(text: str) -> set[str]:
+    return {
+        w for w in WORD_RE.findall(text.lower()) if w not in BRIDGE_STOPWORDS
+    }
+
+
+def find_bridge_sentence(
+    question: str,
+    sentences: list[str],
+    top_ans_idx: int,
+) -> tuple[int, list[float]]:
+    t_q = _tokenize_content_words(question)
+    t_a = _tokenize_content_words(sentences[top_ans_idx]) if sentences else set()
+    t_new = t_a - t_q
+    if not t_new:
+        t_new = t_a
+
+    scores: list[float] = []
+    tie_breakers: list[float] = []
+    for j, sent in enumerate(sentences):
+        if j == top_ans_idx:
+            scores.append(-1.0)
+            tie_breakers.append(-1.0)
+            continue
+        t_j = _tokenize_content_words(sent)
+        q_link = len(t_j & t_q) / max(len(t_q), 1)
+        a_link = len(t_j & t_new) / max(len(t_new), 1)
+        score_j = q_link * a_link
+        scores.append(score_j)
+        tie_breakers.append(q_link + a_link)
+
+    candidates = [j for j in range(len(sentences)) if j != top_ans_idx]
+    if not candidates:
+        return 0, scores
+    best_j = max(candidates, key=lambda j: (scores[j], tie_breakers[j]))
+    return best_j, scores
 
 
 def load_causal_lm(

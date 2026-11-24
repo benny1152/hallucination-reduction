@@ -1,0 +1,5 @@
+{
+  "sec_per_step": 10.010613733330393,
+  "max_steps": 100,
+  "prover_type": "attn_1pass"
+}
