@@ -1,3 +1,14 @@
+# macOS & Project artifacts
+.DS_Store
+*.pt
+*.pth
+*.bin
+*.safetensors
+outputs/cache/
+
+# Exclude PEFT boilerplate model cards
+outputs/checkpoints/*/README.md
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -218,11 +229,4 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
-# macOS & Project artifacts
-.DS_Store
-outputs/checkpoints/
-outputs/cache/
-*.pt
-*.safetensors
 
